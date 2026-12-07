@@ -1151,3 +1151,54 @@ test("a background-owned world can be exported but its restore control is disabl
     assert.match(text(app.document, "backup-status"), /background service owns this world/i);
   } finally { app.restore(); }
 });
+
+
+test("creator mode turns the keeper's dream, words and home into a real mind", async () => {
+  const { createWorld, serializeWorld } = await import("../engine/index.js");
+  const world = createWorld({ seed: 818 });
+  const savedState = {
+    world: serializeWorld(world), settings: {}, chats: {}, chatRoles: {}, ui: {},
+    keeper: { marks: [], xp: 0 },
+    trials: { seed: String(world.seed), day: world.clock.day, done: [], bonus: false, tutorial: false, deck: ["dossier", "bless-mind", "create"] },
+    lastSeenAt: Date.now()
+  };
+  const { window, document: doc, restore } = await bootApp({ savedState });
+  try {
+    doc.getElementById("btn-create").click();
+    const change = (/** @type {string} */ id) => doc.getElementById(id).dispatchEvent(new window.Event("change", { bubbles: true }));
+    doc.getElementById("new-class").value = "Maker";
+    change("new-class");
+    assert.equal($$(doc, "#new-goal option").length, 4, "three class dreams plus the keeper's own");
+    doc.getElementById("new-goal").value = "__custom";
+    change("new-goal");
+    assert.ok(!doc.getElementById("new-goal-custom-wrap").classList.contains("hidden"));
+
+    doc.getElementById("new-name").value = "Keeper-made";
+    doc.getElementById("new-persona").value = "The Proud";
+    doc.getElementById("new-goal-custom").value = "Build a lantern that remembers every storm.";
+    doc.getElementById("new-goal-kind").value = "master";
+    doc.getElementById("new-home").value = "wall";
+    change("new-home");
+    assert.match(text(doc, "new-home-blurb"), /Cold, exposed/);
+    doc.getElementById("new-personality").value = "Direct, weathered, and loyal in my own words.";
+    doc.getElementById("new-backstory").value = "Came north with a box of salvaged tools.";
+    doc.getElementById("btn-do-create").click();
+
+    const saved = JSON.parse(window.localStorage.getItem("agentsworld.v2"));
+    const savedWorld = JSON.parse(saved.world);
+    const created = savedWorld.agents.find((/** @type {any} */ a) => a.name === "Keeper-made");
+    assert.ok(created, "the real world contains the new mind");
+    assert.equal(created.userCreated, true);
+    assert.equal(created.class, "Maker");
+    assert.equal(created.archetype, "The Proud");
+    assert.equal(created.regionId, "wall");
+    assert.equal(created.homeRegionId, "wall");
+    assert.equal(created.goal.text, "Build a lantern that remembers every storm.");
+    assert.equal(created.goal.kind, "master");
+    assert.equal(created.personality, "Direct, weathered, and loyal in my own words.");
+    assert.equal(created.cognition.enabled, true);
+    assert.ok(saved.trials.done.includes("create"), "the daily creation trial completes");
+    assert.ok(doc.getElementById("create-modal").classList.contains("hidden"));
+    assert.match(text(doc, "sheet-personality"), /Direct, weathered, and loyal in my own words/);
+  } finally { restore(); }
+});
