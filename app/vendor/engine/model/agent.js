@@ -369,7 +369,7 @@ export function needGain(current, amount) {
 
 /**
  * A JSON-safe initial cognition record. Pilot status and the first plan offset
- * are assigned by createWorld; keeper-created minds begin outside the pilot.
+ * are assigned by createWorld or the keeper-creation system.
  * @param {boolean} [enabled]
  * @param {number} [nextPlanTick]
  * @returns {AgentCognition}

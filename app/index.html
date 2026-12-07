@@ -250,12 +250,35 @@
         <option>Scholar</option><option>Warden</option><option>Diplomat</option><option>Maker</option>
       </select>
     </label>
-    <label style="flex:1">Personality
+    <label style="flex:1">Archetype
       <select id="new-persona">
-        <option>The Curious</option><option>The Stoic</option><option>The Dreamer</option><option>The Bold</option>
+        <option>The Curious</option><option>The Stoic</option><option>The Dreamer</option><option>The Bold</option><option>The Kind</option><option>The Proud</option>
       </select>
     </label>
   </div>
+  <label>Their dream
+    <select id="new-goal"></select>
+  </label>
+  <label id="new-goal-custom-wrap" class="hidden">A dream in your words
+    <input id="new-goal-custom" type="text" maxlength="120" placeholder="What will they spend their life pursuing?">
+  </label>
+  <label>Dream kind
+    <select id="new-goal-kind">
+      <option value="uncover">Uncover</option><option value="protect">Protect</option><option value="unite">Unite</option>
+      <option value="build">Build</option><option value="master">Master</option><option value="avenge">Avenge</option>
+    </select>
+  </label>
+  <label>Home
+    <select id="new-home">
+      <option value="lantern">the Lantern District</option><option value="market">the Market</option>
+      <option value="crossroads" selected>the Crossroads</option><option value="wall">the North Wall</option>
+      <option value="lowlands">the Lowlands</option><option value="marsh">the Tidemarsh</option>
+    </select>
+  </label>
+  <p id="new-home-blurb" class="note"></p>
+  <label>Your words (optional)
+    <textarea id="new-personality" rows="3" maxlength="280" placeholder="Who are they, in your voice? Leave blank to use the archetype."></textarea>
+  </label>
   <label>Backstory
     <textarea id="new-backstory" rows="2" maxlength="280" placeholder="Where did they come from? What do they want?"></textarea>
   </label>

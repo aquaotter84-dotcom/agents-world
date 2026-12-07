@@ -37,10 +37,9 @@ import {
   interventionOptions, canIntervene, performIntervention, recentInterventions,
   interventionFor, INTERVENTION_INFO,
   settlementSummary, settlementActOptions, performSettlementAct,
-  constructionOptions, startConstruction, assignCrew, unassignCrew, activateSettlement
+  constructionOptions, startConstruction, assignCrew, unassignCrew, activateSettlement,
+  createKeeperMind
 } from "./vendor/engine/index.js";
-import { createAgent } from "./vendor/engine/model/agent.js";
-import { createMemory } from "./vendor/engine/model/memory.js";
 import { logEvent } from "./vendor/engine/model/events.js";
 import { buildPrompt, parseReply } from "./vendor/server/prompt.js";
 import { migrateV1Save } from "./migrate.js";
@@ -97,7 +96,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ---------- create-form constants (engine owns the real tables) ---------- */
 const CLASSES = ["Scholar", "Warden", "Diplomat", "Maker"];
-const PERSONAS = ["The Curious", "The Stoic", "The Dreamer", "The Bold"];
+const PERSONAS = ["The Curious", "The Stoic", "The Dreamer", "The Bold", "The Kind", "The Proud"];
 const HUES = ["#34d399", "#f472b6", "#a78bfa", "#8b5cf6", "#22d3ee", "#fbbf24", "#f87171", "#60a5fa"];
 const ICONS = ["✦", "✧", "❖", "◉", "◎", "⛨", "⛉", "⚒", "☾", "❂"];
 
@@ -4170,11 +4169,37 @@ function agentCard(a) {
 }
 
 /* ---------- create ---------- */
-function openCreate() { $("create-modal").classList.remove("hidden"); }
+const CREATE_GOAL_KIND = { Scholar: "uncover", Warden: "protect", Diplomat: "unite", Maker: "build" };
+function syncCreateHome() {
+  const region = REGIONS.find(r => r.id === $("new-home").value) || REGIONS.find(r => r.id === "crossroads");
+  $("new-home-blurb").textContent = region ? region.blurb : "";
+}
+function syncCreateGoalInput() {
+  const custom = $("new-goal").value === "__custom";
+  $("new-goal-custom-wrap").classList.toggle("hidden", !custom);
+}
+function syncCreateGoals(randomGoal = false) {
+  const cls = CLASSES.includes($("new-class").value) ? $("new-class").value : "Scholar";
+  const goals = GOAL_IDEAS[cls] || GOAL_IDEAS.Scholar;
+  const select = $("new-goal");
+  select.innerHTML = goals.map(goal => '<option value="' + esc(goal) + '">' + esc(goal) + "</option>").join("") +
+    '<option value="__custom">Write your own…</option>';
+  select.value = randomGoal ? goals[Math.floor(Math.random() * goals.length)] : goals[0];
+  $("new-goal-kind").value = CREATE_GOAL_KIND[cls];
+  syncCreateGoalInput();
+}
+function openCreate() {
+  syncCreateGoals();
+  syncCreateHome();
+  $("create-modal").classList.remove("hidden");
+}
 function closeCreate() { $("create-modal").classList.add("hidden"); }
 function randomizeCreate() {
   $("new-class").value = CLASSES[Math.floor(Math.random() * CLASSES.length)];
   $("new-persona").value = PERSONAS[Math.floor(Math.random() * PERSONAS.length)];
+  syncCreateGoals(true);
+  $("new-home").value = REGIONS[Math.floor(Math.random() * REGIONS.length)].id;
+  syncCreateHome();
   $("new-backstory").value = BACKSTORIES[Math.floor(Math.random() * BACKSTORIES.length)];
   $("new-color").value = HUES[Math.floor(Math.random() * HUES.length)];
   $("new-icon").value = ICONS[Math.floor(Math.random() * ICONS.length)];
@@ -4184,31 +4209,32 @@ function randomizeCreate() {
   }
 }
 function doCreate() {
-  const name = $("new-name").value.trim().slice(0, 24) || "Nova";
-  const cls = CLASSES.includes($("new-class").value) ? $("new-class").value : "Scholar";
-  const persona = PERSONAS.includes($("new-persona").value) ? $("new-persona").value : "The Curious";
-  const backstory = $("new-backstory").value.trim().slice(0, 280);
-  const color = $("new-color").value || "#8b5cf6";
-  const icon = ($("new-icon").value.trim() || "✦").slice(0, 2);
-  const goals = GOAL_IDEAS[cls] || GOAL_IDEAS.Scholar;
-  const a = createAgent({
-    id: world.nextId("m"),
-    name, epithet: "",
-    class: cls, archetype: persona,
-    personality: persona.replace(/^The /, "") + " mind. " + cls + " by nature." + (backstory ? " " + backstory : ""),
-    backstory, color, icon,
-    regionId: "crossroads",
-    goalText: world.rng.pick(goals) || "Find a purpose in the world.",
-    goalKind: "uncover"
-  }, world.rng, tickNow(), createMemory(), world.config.progression.levelDivisor);
-  a.userCreated = true;
-  world.agents.push(a);
-  logEvent(world, { kind: "act", agentId: a.id, text: a.name + " arrived in the world — a " + cls + ", " + persona.toLowerCase() + ".", significance: 0.5, regionId: a.regionId });
+  const choice = $("new-goal").value;
+  const result = createKeeperMind(world, {
+    name: $("new-name").value,
+    class: $("new-class").value,
+    archetype: $("new-persona").value,
+    personality: $("new-personality").value,
+    backstory: $("new-backstory").value,
+    color: $("new-color").value || "#8b5cf6",
+    icon: $("new-icon").value,
+    goalText: choice === "__custom" ? $("new-goal-custom").value : choice,
+    goalKind: $("new-goal-kind").value,
+    homeRegionId: $("new-home").value
+  });
+  if (!result.ok) { toast(esc(result.reason)); return; }
+  const a = result.agent;
   trackTrial("create");
   save(); renderAll();
   closeCreate();
-  $("new-name").value = ""; $("new-backstory").value = "";
-  toast(esc(a.name) + " steps onto the map at the Crossroads. Nobody knows them yet — that is the interesting part.");
+  $("new-name").value = "";
+  $("new-backstory").value = "";
+  $("new-personality").value = "";
+  $("new-goal-custom").value = "";
+  $("new-home").value = "crossroads";
+  syncCreateGoals();
+  syncCreateHome();
+  toast(esc(a.name) + " steps onto the map at " + esc(regionName(world, a.regionId)) + ". Nobody knows them yet — that is the interesting part.");
   openSheet(a.id);
 }
 
@@ -4846,6 +4872,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (pairButton) followThread("pair", pairButton.dataset.a + "|" + pairButton.dataset.b);
   });
   $("btn-create").addEventListener("click", openCreate);
+  $("new-class").addEventListener("change", () => syncCreateGoals());
+  $("new-goal").addEventListener("change", syncCreateGoalInput);
+  $("new-home").addEventListener("change", syncCreateHome);
   $("btn-randomize").addEventListener("click", randomizeCreate);
   $("btn-do-create").addEventListener("click", doCreate);
   $("btn-cancel-create").addEventListener("click", closeCreate);
