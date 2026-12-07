@@ -85,6 +85,7 @@ export { applyEffects } from "./systems/effects.js";
 export { resolveIntent, socialEncounter, chooseDefaultOption } from "./systems/act.js";
 export { socialTemperature, currentFactions } from "./systems/social.js";
 export { settleTurnover, arrive, depart, isProtected } from "./systems/turnover.js";
+export { createKeeperMind, KEEPER_MIND_CAP, KEEPER_MIND_CAP_MESSAGE } from "./systems/creator.js";
 export { mutateClaim, tellWithMutation } from "./systems/rumour.js";
 export { activeRitual, settleRituals } from "./systems/rituals.js";
 export { trackFeuds } from "./systems/vendetta.js";
