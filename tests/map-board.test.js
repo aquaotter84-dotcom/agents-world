@@ -17,6 +17,7 @@ import { JSDOM } from "jsdom";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const html = await readFile(resolve(ROOT, "app/index.html"), "utf8");
+const appSource = await readFile(resolve(ROOT, "app/app.js"), "utf8");
 /** How big the stubbed board is. Everything in this file is in those pixels. */
 const SIDE = 200;
 
@@ -638,4 +639,28 @@ test("the charter tab is the board's counterpart, and a ruling moves the world",
     assert.equal(after.charter.petitions[0].status, "refused", "the ruling was applied and saved");
     assert.ok(after.charter.precedents.length >= 1, "and it became precedent");
   } finally { restore(); }
+});
+
+
+test("night veils are lighter and warmer while the other phases stay exact", () => {
+  assert.match(appSource, /"dawn":\s+\{ c: "255,150,110", a: 0\.10, glow: 0\.10/);
+  assert.match(appSource, /"day":\s+\{ c: "255,244,214", a: 0\.05, glow: 0\.00/);
+  assert.match(appSource, /"dusk":\s+\{ c: "150,90,200",\s+a: 0\.13, glow: 0\.20/);
+  assert.match(appSource, /"night":\s+\{ c: "46,34,78",\s+a: 0\.12, glow: 0\.42/);
+  assert.match(appSource, /"deep night": \{ c: "28,24,58",\s+a: 0\.18, glow: 0\.58/);
+  assert.doesNotMatch(appSource, /"night":[^\n]+a: 0\.24/);
+  assert.doesNotMatch(appSource, /"deep night":[^\n]+a: 0\.34/);
+});
+
+test("night names and ley-lines are redrawn above the veil using the existing atlas", () => {
+  const veil = appSource.indexOf('g.fillStyle = "rgba(" + tint.c + "," + tint.a + ")"');
+  const names = appSource.indexOf("drawRegionNames(\n      g, w, h, regionOccupancy(world)", veil);
+  const orbs = appSource.indexOf("drawOrb(g, a, t, tint.glow)", names);
+  assert.ok(veil >= 0 && names > veil && orbs > names, "the veil, night labels and orbs keep their paint order");
+  assert.match(appSource, /drawRegionLinks\(g, w, h, world\.clock\.phase === "deep night"/);
+  assert.match(appSource, /scaleWashAlpha\(art\.soft, tint\.wash\)/);
+  assert.match(appSource, /\(0\.16 \+ heat \* 0\.12\) \* tint\.core/);
+  assert.match(appSource, /hexA\(art\.core, coreAlpha\)/);
+  assert.match(appSource, /mapFx\.terrainPhase === phase/);
+  assert.match(appSource, /mapFx\.terrainPhase = phase/);
 });

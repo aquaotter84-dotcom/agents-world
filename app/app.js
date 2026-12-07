@@ -2706,11 +2706,11 @@ const REGION_ART = {
   marsh:      { core: "#5d8f7f", soft: "rgba(93,143,127,0.16)" }
 };
 const PHASE_TINT = {
-  "dawn":       { c: "255,150,110", a: 0.10, glow: 0.10 },
-  "day":        { c: "255,244,214", a: 0.05, glow: 0.00 },
-  "dusk":       { c: "150,90,200",  a: 0.13, glow: 0.20 },
-  "night":      { c: "16,18,70",    a: 0.24, glow: 0.35 },
-  "deep night": { c: "6,8,36",      a: 0.34, glow: 0.50 }
+  "dawn":       { c: "255,150,110", a: 0.10, glow: 0.10, wash: 1.00, core: 1.00 },
+  "day":        { c: "255,244,214", a: 0.05, glow: 0.00, wash: 1.00, core: 1.00 },
+  "dusk":       { c: "150,90,200",  a: 0.13, glow: 0.20, wash: 1.00, core: 1.00 },
+  "night":      { c: "46,34,78",    a: 0.12, glow: 0.42, wash: 1.80, core: 1.65 },
+  "deep night": { c: "28,24,58",    a: 0.18, glow: 0.58, wash: 2.10, core: 1.95 }
 };
 /* How a mood reads on the map. The ring around an orb is the mind's weather. */
 const MOOD_COLOR = {
@@ -2727,7 +2727,7 @@ const MOOD_COLOR = {
 };
 
 const mapFx = {
-  cv: null, ctx: null, terrain: null, w: 0, h: 0, dpr: 1,
+  cv: null, ctx: null, terrain: null, terrainPhase: "", w: 0, h: 0, dpr: 1,
   orbs: [],            // hit-test cache {id,x,y}
   ripples: [],         // {x,y,t0,color}
   wisps: [],           // {x0,y0,x1,y1,t0}
@@ -2753,55 +2753,21 @@ function sizeCanvas() {
   const r = map.getBoundingClientRect();
   const w = Math.max(50, r.width), h = Math.max(50, r.height);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  if (mapFx.w === w && mapFx.h === h && mapFx.dpr === dpr && mapFx.terrain) return;
-  mapFx.w = w; mapFx.h = h; mapFx.dpr = dpr;
+  const phase = world ? world.clock.phase : "day";
+  if (mapFx.w === w && mapFx.h === h && mapFx.dpr === dpr && mapFx.terrain && mapFx.terrainPhase === phase) return;
+  mapFx.w = w; mapFx.h = h; mapFx.dpr = dpr; mapFx.terrainPhase = phase;
   cv.width = Math.round(w * dpr);
   cv.height = Math.round(h * dpr);
   buildTerrain();
 }
 
-function buildTerrain() {
-  const { w, h, dpr } = mapFx;
-  const off = document.createElement("canvas");
-  off.width = Math.round(w * dpr);
-  off.height = Math.round(h * dpr);
-  const g = off.getContext("2d");
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  // deep base
-  g.fillStyle = "#0b0b10";
-  g.fillRect(0, 0, w, h);
-  // Region washes, sized by how many minds are actually living there — the map
-  // is a picture of the world's attention, not a static backdrop.
-  const occ = world ? regionOccupancy(world) : {};
-  for (const r of REGIONS) {
-    const art = REGION_ART[r.id] || { core: "#6b5f8a", soft: "rgba(107,95,138,0.15)" };
-    const count = (occ[r.id] || []).length;
-    const heat = Math.min(1, count / 4);
-    const cx = (r.x / 100) * w, cy = (r.y / 100) * h;
-    const rad = Math.max(w, h) * (0.28 + heat * 0.06);
-    let gr = g.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    gr.addColorStop(0, art.soft);
-    gr.addColorStop(0.55, art.soft.replace(/[\d.]+\)$/, "0.07)"));
-    gr.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = gr;
-    g.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
-    // hot heart of the region
-    gr = g.createRadialGradient(cx, cy, 0, cx, cy, rad * 0.35);
-    gr.addColorStop(0, art.soft.replace(/[\d.]+\)$/, (0.16 + heat * 0.12).toFixed(3) + ")"));
-    gr.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = gr;
-    g.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
-    // faint contour rings, like a cartographer's hand
-    g.strokeStyle = "rgba(200,180,150,0.06)";
-    g.lineWidth = 1;
-    for (let k = 1; k <= 2; k++) {
-      g.beginPath();
-      g.ellipse(cx, cy, rad * 0.45 * k, rad * 0.34 * k, 0.4, 0, Math.PI * 2);
-      g.stroke();
-    }
-  }
-  // region links, dotted ley-lines
-  g.strokeStyle = "rgba(180,160,220,0.10)";
+function scaleWashAlpha(color, multiplier) {
+  return String(color).replace(/rgba\(([^)]+),([\d.]+)\)/, (_, channels, alpha) =>
+    "rgba(" + channels + "," + Math.min(0.72, Number(alpha) * multiplier).toFixed(3) + ")");
+}
+
+function drawRegionLinks(g, w, h, alpha = 0.10) {
+  g.strokeStyle = "rgba(180,160,220," + alpha + ")";
   g.lineWidth = 1;
   g.setLineDash([2, 5]);
   const seen = new Set();
@@ -2819,6 +2785,70 @@ function buildTerrain() {
     }
   }
   g.setLineDash([]);
+}
+
+function drawRegionNames(g, w, h, occ, alpha = 0.30, night = false) {
+  g.fillStyle = night ? "rgba(255,239,211," + alpha + ")" : "rgba(232,220,196," + alpha + ")";
+  g.font = "italic 12px Georgia, 'Times New Roman', serif";
+  g.textAlign = "center";
+  if (night) {
+    g.shadowColor = "rgba(5,4,14,0.92)";
+    g.shadowBlur = 5;
+  }
+  for (const r of REGIONS) {
+    const count = (occ[r.id] || []).length;
+    g.fillText(r.name + (count ? "  · " + count : ""), (r.x / 100) * w, (r.y / 100) * h - 34);
+  }
+  g.shadowBlur = 0;
+}
+
+function buildTerrain() {
+  const { w, h, dpr } = mapFx;
+  const off = document.createElement("canvas");
+  off.width = Math.round(w * dpr);
+  off.height = Math.round(h * dpr);
+  const g = off.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // deep base
+  g.fillStyle = "#0b0b10";
+  g.fillRect(0, 0, w, h);
+  // Region washes, sized by how many minds are actually living there — the map
+  // is a picture of the world's attention, not a static backdrop.
+  const tint = PHASE_TINT[world ? world.clock.phase : "day"] || PHASE_TINT.day;
+  const night = world && (world.clock.phase === "night" || world.clock.phase === "deep night");
+  const occ = world ? regionOccupancy(world) : {};
+  for (const r of REGIONS) {
+    const art = REGION_ART[r.id] || { core: "#6b5f8a", soft: "rgba(107,95,138,0.15)" };
+    const count = (occ[r.id] || []).length;
+    const heat = Math.min(1, count / 4);
+    const cx = (r.x / 100) * w, cy = (r.y / 100) * h;
+    const rad = Math.max(w, h) * (0.28 + heat * 0.06);
+    let gr = g.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    gr.addColorStop(0, scaleWashAlpha(art.soft, tint.wash));
+    gr.addColorStop(0.55, scaleWashAlpha(art.soft.replace(/[\d.]+\)$/, "0.07)"), tint.wash));
+    gr.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = gr;
+    g.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    // hot heart of the region
+    gr = g.createRadialGradient(cx, cy, 0, cx, cy, rad * 0.35);
+    const coreAlpha = Math.min(0.72, (0.16 + heat * 0.12) * tint.core);
+    gr.addColorStop(0, night
+      ? hexA(art.core, coreAlpha)
+      : art.soft.replace(/[\d.]+\)$/, coreAlpha.toFixed(3) + ")"));
+    gr.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = gr;
+    g.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    // faint contour rings, like a cartographer's hand
+    g.strokeStyle = "rgba(200,180,150,0.06)";
+    g.lineWidth = 1;
+    for (let k = 1; k <= 2; k++) {
+      g.beginPath();
+      g.ellipse(cx, cy, rad * 0.45 * k, rad * 0.34 * k, 0.4, 0, Math.PI * 2);
+      g.stroke();
+    }
+  }
+  // region links, dotted ley-lines
+  drawRegionLinks(g, w, h);
   // cartographer's grid, barely there
   g.strokeStyle = "rgba(139,92,246,0.055)";
   g.lineWidth = 1;
@@ -2840,13 +2870,7 @@ function buildTerrain() {
   g.fillRect(0, 0, w, h);
   g.globalAlpha = 1;
   // region names, atlas serif
-  g.fillStyle = "rgba(232,220,196,0.30)";
-  g.font = "italic 12px Georgia, 'Times New Roman', serif";
-  g.textAlign = "center";
-  for (const r of REGIONS) {
-    const count = (occ[r.id] || []).length;
-    g.fillText(r.name + (count ? "  · " + count : ""), (r.x / 100) * w, (r.y / 100) * h - 34);
-  }
+  drawRegionNames(g, w, h, occ);
   // vignette
   const vg = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.75);
   vg.addColorStop(0, "rgba(0,0,0,0)");
@@ -3487,6 +3511,15 @@ function drawMapFrame(t) {
   const tint = PHASE_TINT[world.clock.phase] || PHASE_TINT.night;
   g.fillStyle = "rgba(" + tint.c + "," + tint.a + ")";
   g.fillRect(0, 0, w, h);
+  const night = world.clock.phase === "night" || world.clock.phase === "deep night";
+  if (night) {
+    drawRegionLinks(g, w, h, world.clock.phase === "deep night" ? 0.46 : 0.38);
+    drawRegionNames(
+      g, w, h, regionOccupancy(world),
+      world.clock.phase === "deep night" ? 0.96 : 0.88,
+      true
+    );
+  }
   // This marker is derived from the persisted project state and deliberately
   // drawn above the cached terrain: every milestone survives a map redraw.
   drawProjectPalette(g, t || 0);
