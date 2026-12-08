@@ -1,5 +1,5 @@
 /**
- * Chat influence: Jeremy's words change the simulation.
+ * Chat influence: the keeper's words change the simulation.
  *
  * Covers the lexicon scorer (intensifiers, negation), mood shifts and clamps,
  * memory traces, third-mind mention nudges (and the false positives they must
@@ -158,7 +158,7 @@ test("empty messages and a full influence reserve earn nothing", () => {
 
 /* ---------- memory ---------- */
 
-test("chat leaves a recallable trace of Jeremy's words", () => {
+test("chat leaves a recallable trace of the keeper's words", () => {
   const { world, a } = twoMinds();
   applyChatInfluence(world, a, "I love your wonderful stories, keep them coming", "r");
   const traces = recall(a.memory, { tick: world.clock.tick, config: world.config, kinds: ["contact"] });
@@ -173,7 +173,9 @@ test("long messages are truncated in memory", () => {
   applyChatInfluence(world, a, "x".repeat(300), "r");
   const last = a.memory.traces.at(-1);
   assert.ok(last);
-  assert.ok(last.text.length <= 140, `trace is compact, got ${last.text.length}`);
+  // The message itself is cut to 120 characters; the bound is that plus the
+  // "The keeper told me: " lead-in and the closing quote.
+  assert.ok(last.text.length <= 145, `trace is compact, got ${last.text.length}`);
 });
 
 /* ---------- mentions ---------- */
@@ -238,9 +240,52 @@ test("a suggested goal can be adopted, announced in the feed", () => {
   step(world);
   assert.ok(a.goal.text.includes("guard the northern gate"), "goal adopted");
   assert.equal(a.suggestedGoal, undefined, "suggestion consumed");
-  const announced = world.events.find(e => e.text.includes("takes Jeremy's words to heart"));
+  const announced = world.events.find(e => e.text.includes("takes the keeper's words to heart"));
   assert.ok(announced, "adoption announced in feed");
   assert.equal(announced.kind, "goal");
+});
+
+/* ---------- keeper name ---------- */
+
+test("feed and memory lines use the keeper's name when given, 'keeper' when not", () => {
+  const named = twoMinds(21);
+  applyChatInfluence(named.world, named.a, "I truly love your wonderful kind brave heart", "r", "spirit", "Nova");
+  assert.ok(named.world.events.find(e => e.text.includes("Nova's words lift")),
+    "a named keeper's warm words are announced by name");
+  assert.ok(named.a.memory.traces.find(t => t.text.startsWith("Nova told me:")),
+    "the memory trace names the keeper");
+
+  const unnamed = twoMinds(21);
+  applyChatInfluence(unnamed.world, unnamed.a, "I truly love your wonderful kind brave heart", "r", "spirit");
+  assert.ok(unnamed.world.events.find(e => e.text.includes("the keeper's words lift")),
+    "without a name the feed falls back to 'the keeper'");
+  assert.ok(unnamed.a.memory.traces.find(t => t.text.startsWith("The keeper told me:")),
+    "without a name the memory trace falls back to 'The keeper'");
+
+  const cold = twoMinds(22);
+  applyChatInfluence(cold.world, cold.a, "I hate this cruel vile place", "r", "demon", "Nova");
+  assert.ok(cold.world.events.find(e => e.text.includes("Nova's words leave a mark")),
+    "a named keeper's cold words are announced by name");
+});
+
+test("a suggested goal adopted on a tick names the keeper in feed and memory", () => {
+  const named = twoMinds(23);
+  applyChatInfluence(named.world, named.a, "you should guard the northern gate", "r", undefined, "Nova");
+  named.world.rng.float = () => 0; // force the adoption roll
+  step(named.world, { keeperName: "Nova" });
+  assert.ok(named.world.events.find(e => e.text.includes("takes Nova's words to heart")),
+    "adoption announced by name");
+  assert.ok(named.a.memory.traces.find(t => t.text.startsWith("Nova gave me a new purpose:")),
+    "the new purpose is remembered by name");
+
+  const unnamed = twoMinds(23);
+  applyChatInfluence(unnamed.world, unnamed.a, "you should guard the northern gate", "r");
+  unnamed.world.rng.float = () => 0;
+  step(unnamed.world);
+  assert.ok(unnamed.world.events.find(e => e.text.includes("takes the keeper's words to heart")),
+    "adoption falls back to 'the keeper'");
+  assert.ok(unnamed.a.memory.traces.find(t => t.text.startsWith("The keeper gave me a new purpose:")),
+    "the new purpose falls back to 'The keeper'");
 });
 
 test("without a lucky roll the suggestion waits", () => {

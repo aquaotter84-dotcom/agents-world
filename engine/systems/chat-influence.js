@@ -1,17 +1,17 @@
 /**
- * Chat influence: Jeremy's one-on-one chats change the simulation.
+ * Chat influence: the keeper's one-on-one chats change the simulation.
  *
  * This module is the bridge between the keeper and the world. Everything here
  * is deterministic and offline-safe — no model calls. The chat reply already
  * happened (that's the one model call per exchange); this runs after it.
  *
  * What a chat does:
- *  1. Sentiment — a small lexicon scores Jeremy's message, with intensifiers
+ *  1. Sentiment — a small lexicon scores the keeper's message, with intensifiers
  *     ("very") and negation ("not good" is not good).
  *  2. Mood — warm words lift the mind's moodLevel (+6..10), cold words lower
  *     it (-6..10), clamped 0..100. The keeper's role modulates slightly: a
  *     Demon's barbs cut deeper, a Spirit's comfort soothes more.
- *  3. Memory — a compact trace of what Jeremy said, so minds can recall it
+ *  3. Memory — a compact trace of what the keeper said, so minds can recall it
  *     through the normal recall paths.
  *  4. Mentions — naming another living mind warms or chills the speaker's
  *     feelings toward them, by the message's sentiment.
@@ -117,8 +117,28 @@ const ROLE_MOOD_MOD = {
   spirit: { warm: 2, cold: 0 }
 };
 
-/** Per-tick chance a mind adopts a goal Jeremy suggested in chat. */
+/** Per-tick chance a mind adopts a goal the keeper suggested in chat. */
 export const GOAL_ADOPT_PER_TICK = 0.08;
+
+/**
+ * The name the keeper goes by in feed and memory lines: their own name when
+ * they gave one, "keeper" when they did not. Never a name the keeper did not
+ * choose — no other player is ever called by someone else's name.
+ * @param {string} [keeperName]
+ */
+function keeperSubject(keeperName) {
+  const name = String(keeperName || "").trim();
+  return name || "The keeper";
+}
+
+/**
+ * Possessive form of the same: "Nova's" when named, "the keeper's" when not.
+ * @param {string} [keeperName]
+ */
+function keeperPossessive(keeperName) {
+  const name = String(keeperName || "").trim();
+  return name ? name + "'s" : "the keeper's";
+}
 
 /** Mood swing magnitude at or above this reaches the feed. */
 export const FEED_SWING_THRESHOLD = 8;
@@ -150,7 +170,7 @@ function findMentions(text, world, excludeId) {
   return found;
 }
 
-/** Directive patterns: Jeremy telling a mind what to do or become. */
+/** Directive patterns: the keeper telling a mind what to do or become. */
 const DIRECTIVE_RES = [
   /\byou should\s+([^.!?]+)/i,
   /\btry to\s+([^.!?]+)/i,
@@ -161,7 +181,7 @@ const DIRECTIVE_RES = [
 ];
 
 /**
- * Pull a goal directive out of Jeremy's message, if it carries one.
+ * Pull a goal directive out of the keeper's message, if it carries one.
  * @param {string} text
  * @returns {string|null} The goal text, trimmed to 120 chars.
  */
@@ -235,14 +255,15 @@ function earnChatInfluence(world, text) {
  * written — deterministic, no model involved.
  *
  * @param {import("../model/world.js").World} world
- * @param {import("../model/agent.js").Agent} agent  The mind Jeremy talked to.
- * @param {string} userText   Jeremy's message.
+ * @param {import("../model/agent.js").Agent} agent  The mind the keeper talked to.
+ * @param {string} userText   The keeper's message.
  * @param {string} replyText  A usable reply is required for the exchange to earn
  *                            influence; the reply itself doesn't shift the world.
  * @param {string} [roleId]   The keeper role worn for this chat.
+ * @param {string} [keeperName] The name the minds call the keeper; "keeper" when blank.
  * @returns {ChatInfluenceReport}
  */
-export function applyChatInfluence(world, agent, userText, replyText, roleId) {
+export function applyChatInfluence(world, agent, userText, replyText, roleId, keeperName) {
   const tick = world.clock.tick;
   const text = String(userText || "");
   const sentiment = scoreSentiment(text);
@@ -261,8 +282,8 @@ export function applyChatInfluence(world, agent, userText, replyText, roleId) {
         kind: "contact",
         agentId: agent.id,
         text: kind === "warm"
-          ? `Jeremy's words lift ${agent.name}'s spirits.`
-          : `Jeremy's words leave a mark on ${agent.name}.`,
+          ? `${keeperPossessive(keeperName)} words lift ${agent.name}'s spirits.`
+          : `${keeperPossessive(keeperName)} words leave a mark on ${agent.name}.`,
         significance: 0.4,
         regionId: agent.regionId
       });
@@ -272,7 +293,7 @@ export function applyChatInfluence(world, agent, userText, replyText, roleId) {
   /* ---- 3. Memory ---- */
   remember(agent.memory, {
     kind: "contact",
-    text: `Jeremy told me: "${text.slice(0, 120)}"`,
+    text: `${keeperSubject(keeperName)} told me: "${text.slice(0, 120)}"`,
     subjectId: null,
     tick,
     valence: clamp(sentiment / 4, -1, 1),
@@ -319,8 +340,9 @@ export function applyChatInfluence(world, agent, userText, replyText, roleId) {
  *
  * @param {import("../model/world.js").World} world
  * @param {import("../model/agent.js").Agent} agent
+ * @param {string} [keeperName] The name the minds call the keeper; "keeper" when blank.
  */
-export function settleChat(world, agent) {
+export function settleChat(world, agent, keeperName) {
   const tick = world.clock.tick;
   const ml = agent.moodLevel ?? 50;
   if (ml !== 50) {
@@ -341,13 +363,13 @@ export function settleChat(world, agent) {
       logEvent(world, {
         kind: "goal",
         agentId: agent.id,
-        text: `${agent.name} takes Jeremy's words to heart: ${sg.text}`,
+        text: `${agent.name} takes ${keeperPossessive(keeperName)} words to heart: ${sg.text}`,
         significance: 0.6,
         regionId: agent.regionId
       });
       remember(agent.memory, {
         kind: "goal",
-        text: `Jeremy gave me a new purpose: "${sg.text}"`,
+        text: `${keeperSubject(keeperName)} gave me a new purpose: "${sg.text}"`,
         subjectId: null,
         tick,
         valence: 0.6,

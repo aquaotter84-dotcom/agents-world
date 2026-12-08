@@ -501,7 +501,7 @@ function settleMoments(moments) {
 /** Run the world forward n ticks offline, engine narrating everything. */
 function advanceOffline(n) {
   for (let i = 0; i < n; i++) {
-    const report = step(world);
+    const report = step(world, { keeperName: settings.keeperName });
     settleMoments(report.moments);
   }
 }
@@ -523,7 +523,7 @@ async function tick(manual) {
     // Sleeping is a state, not a pause button. The engine still advances the
     // clock and restores energy, so a collapsed world can wake itself without
     // the keeper opening a dossier or pressing a button.
-    const report = step(world);
+    const report = step(world, { keeperName: settings.keeperName });
     save();
     renderAll();
     if (!hasKey()) {
@@ -585,8 +585,13 @@ async function fetchThought(a) {
 
 async function mindReplies(a, history, roleId) {
   const role = roleById(roleId);
+  // The minds call the keeper by the name the keeper gave, or "keeper" when
+  // they never gave one. No name is ever assumed — the prompt used to say
+  // Jeremy here, which called every player by someone else's name.
+  const keeperName = String(settings.keeperName || "").trim();
   const sys = "You are " + agentName(a) + ", " + a.personality +
-    " — one mind in a shared living world, chatting one-on-one with the world's keeper (Jeremy). " +
+    " — one mind in a shared living world, chatting one-on-one with the world's keeper" +
+    (keeperName ? " (" + keeperName + ")" : "") + ". " +
     role.voice + " " +
     "Live state: " + stateLine(a, tickNow()) +
     ".\nWhere you are: " + regionName(world, a.regionId) + ". What you are working on: " + a.goal.text +
@@ -4369,8 +4374,8 @@ async function sendChat() {
   let influenceGained = 0;
   try {
     const reply = await mindReplies(a, hist, chatRoles[a.id]);
-    // The chat happened: let Jeremy's words change the world and build reach.
-    const report = applyChatInfluence(world, a, text, reply, chatRoles[a.id]);
+    // The chat happened: let the keeper's words change the world and build reach.
+    const report = applyChatInfluence(world, a, text, reply, chatRoles[a.id], settings.keeperName);
     influenceGained = report.influenceGained;
     completed = true;
     hist.push({ role: "assistant", content: reply, ts: Date.now() });
@@ -4408,6 +4413,7 @@ function loadAdmin() {
   }
   sel.value = providerById(settings.provider).id;
   syncProviderFields();
+  $("set-keeper-name").value = settings.keeperName || "";
   $("set-service").value = settings.serviceUrl || "";
   const serviceStatus = $("service-status");
   if (serviceStatus) {
@@ -4473,6 +4479,10 @@ function renderSpeeds() {
 function saveAdmin() {
   const p = providerById($("set-provider").value);
   settings.provider = p.id;
+  // The name is the keeper's answer to the question the first-run prompt
+  // asks — saving settings here counts as answering it.
+  settings.keeperName = $("set-keeper-name").value.trim().slice(0, 24);
+  settings.keeperNameAsked = true;
   settings.keys = Object.assign({}, settings.keys);
   settings.keys[p.id] = $("set-key").value.trim();
   settings.models = Object.assign({}, settings.models);
@@ -4680,6 +4690,23 @@ function showWelcome(gaveHistory) {
     " Start with three acts: know a mind, leave a blessing, and cool a quarrel. Every choice changes the real world.";
   $("welcome").classList.remove("hidden");
   try { localStorage.setItem("agentsworld.welcomed", "1"); } catch (e) { /* private mode */ }
+}
+
+/* ---------- keeper name ---------- */
+/**
+ * The minds address the keeper by name in chat, so the app asks once what
+ * that name is. A player who skips is "keeper" — never a name they did not
+ * give. Asked once, either way, and never again.
+ */
+function showKeeperNamePrompt() {
+  if (settings.keeperNameAsked) return;
+  $("keeper-name-input").value = settings.keeperName || "";
+  $("name-modal").classList.remove("hidden");
+}
+function closeKeeperNamePrompt() {
+  settings.keeperNameAsked = true;
+  save();
+  $("name-modal").classList.add("hidden");
 }
 
 /**
@@ -5050,14 +5077,22 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("welcome-go").addEventListener("click", () => {
     $("welcome").classList.add("hidden");
     runActiveTrial();
+    showKeeperNamePrompt();
   });
   $("welcome-fast").addEventListener("click", () => {
     $("welcome").classList.add("hidden");
     toast("Watch as long as you like. Your first trial waits at the top of the World screen.");
+    showKeeperNamePrompt();
   });
+  $("btn-keeper-name-save").addEventListener("click", () => {
+    settings.keeperName = $("keeper-name-input").value.trim().slice(0, 24);
+    closeKeeperNamePrompt();
+  });
+  $("btn-keeper-name-skip").addEventListener("click", closeKeeperNamePrompt);
 
   renderAll();
   if (fresh || !welcomedBefore()) showWelcome(seeded > 0);
+  else showKeeperNamePrompt();
   syncTickPace();
   if (serviceMode) startServicePolling();
   // The world moved while this app was closed. Rather than only saying so, show
