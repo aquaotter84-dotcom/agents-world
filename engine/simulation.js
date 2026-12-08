@@ -65,9 +65,12 @@ import { standingWord, stateLine } from "./model/agent.js";
 /**
  * Advance the world by exactly one tick.
  * @param {World} world
+ * @param {{ keeperName?: string }} [opts] the keeper's name, for feed and
+ *   memory lines — "keeper" when absent, so a world ticked without a player
+ *   never names anyone
  * @returns {StepReport}
  */
-export function step(world) {
+export function step(world, opts) {
   const cfg = world.config;
   advance(world.clock, cfg.clock.minutesPerTick);
   const tick = world.clock.tick;
@@ -91,7 +94,7 @@ export function step(world) {
     }
     settleRelations(world, agent);
     settleMemory(world, agent);
-    settleChat(world, agent);
+    settleChat(world, agent, opts && opts.keeperName);
   }
 
   /* ---- 2. Collapse ---- */

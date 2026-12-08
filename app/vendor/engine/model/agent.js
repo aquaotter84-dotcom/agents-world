@@ -97,10 +97,10 @@ import { clamp } from "../config.js";
  * @property {string} mood       Ambient mood word; see `moodWord`.
  * @property {number} moodUntil  Tick until which a transient mood holds.
  * @property {string} [moodReason]
- * @property {number} moodLevel   0..100 chat-driven mood, 50 neutral. Jeremy's
+ * @property {number} moodLevel   0..100 chat-driven mood, 50 neutral. The keeper's
  *                               words shift it; it decays toward 50 each tick
  *                               and tips `moodWord` at the extremes.
- * @property {{text: string, tick: number}} [suggestedGoal]  A directive Jeremy
+ * @property {{text: string, tick: number}} [suggestedGoal]  A directive the keeper
  *                               gave in chat, awaiting possible adoption.
  * @property {number} xp
  * @property {number} level

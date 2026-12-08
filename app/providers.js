@@ -116,7 +116,13 @@ export function normalizeSettings(raw) {
     // attached — the engine's own lines are the fallback either way.
     retell: s.retell === undefined ? true : !!s.retell,
     // Watch mode: the map, the beats, and nothing to press.
-    watching: !!s.watching
+    watching: !!s.watching,
+    // What the minds call the keeper in chat. Blank means the keeper never
+    // gave a name — minds say "keeper" and never guess one.
+    keeperName: typeof s.keeperName === "string" ? s.keeperName.trim().slice(0, 24) : "",
+    // Whether the keeper has answered the name question (saved a name or
+    // skipped it). Asked once, never again.
+    keeperNameAsked: !!s.keeperNameAsked
   };
 }
 

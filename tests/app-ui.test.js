@@ -1202,3 +1202,104 @@ test("creator mode turns the keeper's dream, words and home into a real mind", a
     assert.match(text(doc, "sheet-personality"), /Direct, weathered, and loyal in my own words/);
   } finally { restore(); }
 });
+
+
+test("the name prompt appears once the welcome card closes, and never again after save", async () => {
+  const { document: doc, window, restore } = await bootApp();
+  try {
+    // A fresh install gets the welcome card first; the name question waits
+    // behind it rather than stacking a second modal on top.
+    assert.ok(!doc.getElementById("welcome").classList.contains("hidden"), "welcome shows first");
+    assert.ok(doc.getElementById("name-modal").classList.contains("hidden"), "the name prompt waits its turn");
+    doc.getElementById("welcome-fast").click();
+    assert.ok(!doc.getElementById("name-modal").classList.contains("hidden"), "the name prompt appears next");
+
+    doc.getElementById("keeper-name-input").value = "Nova";
+    doc.getElementById("btn-keeper-name-save").click();
+    assert.ok(doc.getElementById("name-modal").classList.contains("hidden"), "saving closes the prompt");
+    const saved = JSON.parse(window.localStorage.getItem("agentsworld.v2"));
+    assert.equal(saved.settings.keeperName, "Nova", "the name is stored with settings");
+    assert.equal(saved.settings.keeperNameAsked, true, "the question is marked asked");
+  } finally { restore(); }
+
+  // A second launch with that save never asks again — not even behind welcome.
+  const second = await bootApp({
+    savedState: JSON.parse(window.localStorage.getItem("agentsworld.v2"))
+  });
+  try {
+    const doc2 = second.document;
+    second.document.getElementById("welcome-fast").click();
+    assert.ok(doc2.getElementById("name-modal").classList.contains("hidden"),
+      "an answered keeper is never asked again");
+  } finally { second.restore(); }
+});
+
+test("skipping the name question still counts as answering it", async () => {
+  const { document: doc, window, restore } = await bootApp();
+  try {
+    doc.getElementById("welcome-fast").click();
+    assert.ok(!doc.getElementById("name-modal").classList.contains("hidden"));
+    doc.getElementById("btn-keeper-name-skip").click();
+    assert.ok(doc.getElementById("name-modal").classList.contains("hidden"), "skipping closes the prompt");
+    const saved = JSON.parse(window.localStorage.getItem("agentsworld.v2"));
+    assert.equal(saved.settings.keeperName, "", "no name is stored");
+    assert.equal(saved.settings.keeperNameAsked, true, "skipping still marks the question asked");
+  } finally { restore(); }
+});
+
+test("the chat prompt calls the keeper by their name, or keeper when blank", async () => {
+  const { createWorld, serializeWorld } = await import("../engine/index.js");
+  const namedState = (/** @type {string} */ keeperName) => ({
+    world: serializeWorld(createWorld({ seed: 149 })),
+    settings: { provider: "gemini", keys: { gemini: "test-key" }, keeperName, keeperNameAsked: true },
+    chats: {}, chatRoles: {}, ui: {}, lastSeenAt: Date.now()
+  });
+  const chatPrompt = async (/** @type {string} */ keeperName) => {
+    /** @type {any[]} */ const seen = [];
+    const modelReply = (/** @type {string} */ _url, /** @type {any} */ body) => {
+      seen.push(body);
+      return "The evening is quiet.";
+    };
+    const app = await bootApp({ savedState: namedState(keeperName), modelReply });
+    try {
+      const doc = app.document;
+      doc.querySelector('.tab[data-tab="messages"]').click();
+      doc.querySelector("#chat-picker .agent-row").click();
+      doc.getElementById("chat-input").value = "Is there anything on your mind?";
+      doc.getElementById("chat-send").click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const chat = seen.find(b => b && Array.isArray(b.messages) &&
+        String(b.messages[0]?.content || "").includes("chatting one-on-one"));
+      assert.ok(chat, "a chat prompt was sent to the model");
+      return String(chat.messages[0].content);
+    } finally { app.restore(); }
+  };
+
+  const named = await chatPrompt("Nova");
+  assert.match(named, /the world's keeper \(Nova\)/, "a named keeper is named in the prompt");
+  assert.doesNotMatch(named, /Jeremy/, "no other player's name appears");
+
+  const blank = await chatPrompt("");
+  assert.match(blank, /chatting one-on-one with the world's keeper\./,
+    "without a name the prompt just says keeper");
+  assert.doesNotMatch(blank, /Jeremy/, "without a name nobody is named at all");
+});
+
+test("the keeper's name can be changed later in Admin", async () => {
+  const { createWorld, serializeWorld } = await import("../engine/index.js");
+  const savedState = {
+    world: serializeWorld(createWorld({ seed: 149 })),
+    settings: { provider: "gemini", keys: { gemini: "test-key" }, keeperName: "Nova", keeperNameAsked: true },
+    chats: {}, chatRoles: {}, ui: {}, lastSeenAt: Date.now()
+  };
+  const { document: doc, window, restore } = await bootApp({ savedState });
+  try {
+    doc.querySelector('.tab[data-tab="admin"]').click();
+    assert.equal(doc.getElementById("set-keeper-name").value, "Nova", "Admin shows the stored name");
+    doc.getElementById("set-keeper-name").value = "Wren";
+    doc.getElementById("btn-save-admin").click();
+    const saved = JSON.parse(window.localStorage.getItem("agentsworld.v2"));
+    assert.equal(saved.settings.keeperName, "Wren", "the new name is saved");
+    assert.equal(saved.settings.keeperNameAsked, true, "saving settings counts as answering");
+  } finally { restore(); }
+});

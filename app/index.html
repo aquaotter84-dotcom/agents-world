@@ -135,6 +135,14 @@
       </div>
 
       <div class="card form">
+        <p class="eyebrow">The keeper</p>
+        <p class="note">The minds address you by this name in chat. Leave it blank and they call you keeper.</p>
+        <label>What should the minds call you?
+          <input id="set-keeper-name" type="text" maxlength="24" placeholder="keeper" autocomplete="off">
+        </label>
+      </div>
+
+      <div class="card form">
         <p class="eyebrow">How fast the world lives</p>
         <div id="speed-row"></div>
         <p class="note" id="speed-note"></p>
@@ -292,6 +300,17 @@
   <div class="row">
     <button id="btn-do-create" class="btn primary">Bring to life</button>
     <button id="btn-cancel-create" class="btn">Cancel</button>
+  </div>
+</div>
+
+<!-- Keeper name, asked once -->
+<div id="name-modal" class="hidden">
+  <h3>What should the minds call you?</h3>
+  <p class="note">They know you as the keeper of this world. Give them a name to call you — or skip, and they will just call you keeper.</p>
+  <label>Your name <input id="keeper-name-input" type="text" maxlength="24" placeholder="Nova" autocomplete="off"></label>
+  <div class="row">
+    <button id="btn-keeper-name-save" class="btn primary">Save</button>
+    <button id="btn-keeper-name-skip" class="btn">Skip</button>
   </div>
 </div>
 

@@ -1,7 +1,7 @@
 /**
- * Keeper roles: the masks Jeremy wears when he talks to a mind.
+ * Keeper roles: the masks the keeper wears when they talk to a mind.
  *
- * The keeper is not a mind in the world — he is the one the world is *for*.
+ * The keeper is not a mind in the world — they are the one the world is *for*.
  * When he opens a chat, he picks a role, and the role colours how the mind
  * addresses him and answers him: a Demon gets needled, a Spirit gets tended.
  * The mind stays itself; the role changes the weather between them.
