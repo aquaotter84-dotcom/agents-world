@@ -129,6 +129,11 @@ let mapReactionTimer = null;
 let serviceMode = false;
 let servicePollTimer = null;
 let serviceLost = false;
+// The server owns remote state. A local copy is an explicit fork, never an
+// optimistic mutation of a snapshot that the next poll can erase.
+let localFork = false;
+let serviceEpoch = 0;
+let polling = false;
 const SERVICE_POLL_MS = 10000;
 
 /**
@@ -154,16 +159,28 @@ async function probeService() {
 }
 
 async function pollServiceOnce() {
-  const next = await probeService();
+  if (!serviceMode || polling) return false;
+  const epoch = serviceEpoch;
+  const base = serviceBase();
+  polling = true;
+  let next;
+  try { next = await probeService(); }
+  finally { polling = false; }
+  if (!serviceMode || epoch !== serviceEpoch || base !== serviceBase()) return false;
   if (!next) {
-    if (!serviceLost) toast("The world you were watching has gone quiet — this app will keep its own until it is back.");
+    if (!serviceLost) toast("Connection lost. Your last hosted snapshot is safe; reconnect or play a local copy.");
     serviceLost = true;
     renderStats();
+    renderServiceControls();
     return false;
   }
   const wasLost = serviceLost;
   serviceLost = false;
-  if (next.clock.tick === world.clock.tick) return true;
+  if (next.seed === world.seed && next.clock.tick === world.clock.tick && next.seq === world.seq) {
+    renderStats();
+    renderServiceControls();
+    return true;
+  }
   const sameWorld = next.seed === world.seed;
   // The world moved between two polls. That is the same absence as coming back
   // to an app that was closed, so it gets the same treatment: the ticks play
@@ -205,29 +222,44 @@ function startServicePolling() {
  * the app at a hosted world should tell you whether it worked.
  */
 async function checkServiceNow() {
+  const epoch = ++serviceEpoch;
+  const base = serviceBase();
   const status = $("service-status");
   if (status) status.textContent = "Looking for " + (serviceBase() || "a world on this server") + "…";
   const next = await probeService();
+  if (epoch !== serviceEpoch || base !== serviceBase()) return;
   if (!next) {
-    serviceLost = true;
+    serviceLost = serviceMode;
     renderStats();
-    if (status) {
+    renderServiceControls();
+    if (status && !serviceMode) {
       status.textContent = serviceBase()
         ? "Nothing answered at " + serviceBase() + ". This app is keeping its own world."
         : "No world is being kept on this server. This app is keeping its own world.";
     }
     return;
   }
+  if (localFork && !window.confirm("Switch back to the hosted world? Your local copy will be replaced. Download a backup first if you want to keep it.")) {
+    renderServiceControls();
+    return;
+  }
   const previouslySeen = digestMark(world);
   // Is this the world the keeper was watching, or a different one? A keeper who
   // points the app at another host has missed nothing there.
-  const sameWorld = world.seed === next.seed;
+  const sameWorld = !localFork && world.seed === next.seed;
+  // A manual adoption supersedes any overlapping background request.
+  serviceEpoch++;
   world = next;
   serviceMode = true;
+  localFork = false;
   serviceLost = false;
+  closeCreate();
+  closeSheet();
+  closeMindActions(false);
   mapFx.fxInit = false;
-  const digest = awayDigest(previouslySeen, world, { hours: Math.round((Date.now() - lastSeenAt) / 3.6e5) / 10, because: "service" });
-  if (!digest.empty && digest.ticks > 0) lastDigest = digest;
+  const digest = sameWorld ? awayDigest(previouslySeen, world, { hours: Math.round((Date.now() - lastSeenAt) / 3.6e5) / 10, because: "service" }) : null;
+  if (digest && !digest.empty && digest.ticks > 0) lastDigest = digest;
+  if (!sameWorld) lastDigest = null;
   if (servicePollTimer == null) startServicePolling();
   // Where the keeper last stood, before this adoption moves the mark.
   const missedFrom = lastSeenTick;
@@ -238,9 +270,61 @@ async function checkServiceNow() {
   loadAdmin();
   if (status) {
     status.textContent = "Found it. Day " + world.clock.day + ", tick " + world.clock.tick +
-      ", kept by " + serviceHost() + ". This app is a window onto that world now.";
+      ", kept by " + serviceHost() + ". Watching read-only; play a local copy to make changes.";
   }
-  toast(esc(digest.empty ? "Connected to the world at " + serviceHost() + "." : digestLine(digest)));
+  toast(esc(!digest || digest.empty ? "Connected to the world at " + serviceHost() + "." : digestLine(digest)));
+}
+
+function requireLocalWorld() {
+  if (!serviceMode) return true;
+  toast("Hosted worlds are read-only here. Play a local copy to make changes.");
+  return false;
+}
+
+function playLocalCopy() {
+  if (!serviceMode) return;
+  // Do not allow a late poll or model response to overwrite this new branch.
+  serviceEpoch++;
+  if (servicePollTimer) clearInterval(servicePollTimer);
+  servicePollTimer = null;
+  serviceMode = false;
+  serviceLost = false;
+  localFork = true;
+  stopReplay();
+  lastSeenAt = Date.now();
+  save();
+  renderAll();
+  loadAdmin();
+  toast("Playing your own local copy. The hosted world is unchanged.");
+}
+
+// Disabled controls communicate the same authority enforced by the handlers.
+function renderServiceControls() {
+  const notice = $("remote-notice");
+  notice.classList.toggle("hidden", !serviceMode);
+  $("remote-notice-text").textContent = serviceLost
+    ? "Connection lost. Viewing the last saved snapshot. Reconnect or play a local copy."
+    : "Hosted world · read-only. Play a local copy to create minds or change the world.";
+  $("btn-local-copy-admin").classList.toggle("hidden", !serviceMode);
+  const status = $("service-status");
+  if (status) status.textContent = serviceMode
+    ? (serviceLost ? "Connection lost. Last saved snapshot; waiting to reconnect." : "Watching read-only: " + serviceHost() + ".")
+    : localFork ? "Playing a local copy. Check now to switch back to the hosted world." :
+      "This app is keeping its own world — time missed while closed is paid back on launch, up to " + CATCHUP_MAX_HOURS + " hours.";
+  const selectors = "#btn-create, #btn-do-create, #sheet-toggle, #sheet-chat, #chat-send, #chat-input, #btn-tick, #btn-advance, #btn-advance-week, #btn-reset, #btn-import-world, .act-rename, .act-retire, .agent-card input, .hand-act, .ma-action, .trial-go, .enact-petition, .refuse-petition, .resolve-dilemma, .act-whisper, [data-camp-act], [data-build], [data-assign], [data-unassign], [data-new-camp]";
+  if (serviceMode) {
+    document.querySelectorAll(selectors).forEach(el => {
+      if (!el.disabled) {
+        el.disabled = true;
+        el.dataset.remoteDisabled = "1";
+      }
+    });
+  } else {
+    document.querySelectorAll("[data-remote-disabled]").forEach(el => {
+      el.disabled = false;
+      delete el.dataset.remoteDisabled;
+    });
+  }
 }
 
 function save() {
@@ -251,6 +335,7 @@ function save() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({
       world: serializeWorld(world),
+      serviceMode, localFork,
       settings, chats, chatRoles, retold, ui, keeper, trials, lastSeenAt: Date.now(), digest: lastDigest,
       // Where the world had got to the last time anybody looked. The replay is
       // measured from here, so a keeper coming back to a world that ran on gets
@@ -283,6 +368,8 @@ function load() {
       if (!world.config.settlement?.enabled) activateSettlement(world);
       settings = Object.assign(settings, s.settings);
       settings = normalizeSettings(settings);
+      localFork = s.localFork === true;
+      serviceMode = !localFork && s.serviceMode === true;
       chats = s.chats || {};
       chatRoles = s.chatRoles || {};
       retold = s.retold && typeof s.retold === "object" ? s.retold : {};
@@ -508,7 +595,7 @@ function advanceOffline(n) {
 
 async function tick(manual) {
   if (serviceMode) {
-    if (manual) toast("The world is running in the background, on its own clock.");
+    if (manual) requireLocalWorld();
     return;
   }
   // A replay is a deliberate look back; a live tick underneath it would move the
@@ -547,10 +634,12 @@ async function tick(manual) {
 }
 
 async function resolveMomentWithModel(moment, manual) {
+  const sourceWorld = world;
   const { messages, maxTokens } = buildPrompt(world, moment);
   if (!messages.length) return;
   try {
     const raw = await modelChat(messages, maxTokens);
+    if (serviceMode || world !== sourceWorld) return;
     const answer = parseReply(raw, moment);
     const res = resolveMoment(world, moment.id, answer);
     if (res.ok) {
@@ -568,6 +657,7 @@ async function resolveMomentWithModel(moment, manual) {
 
 /* Tap-to-think: a one-off reflection from the engine agent's live state. */
 async function fetchThought(a) {
+  const sourceWorld = world;
   const sys = "You are " + agentName(a) + ", " + a.personality +
     ".\nLive state: " + stateLine(a, tickNow()) +
     ".\n\nReply with ONLY your current private thought: one short sentence, first person. No preamble, no planning, no quotes.";
@@ -577,6 +667,7 @@ async function fetchThought(a) {
   ], 80);
   const clean = cleanReply(raw, a, livingAgents(world));
   if (!clean) throw new Error("misfire");
+  if (serviceMode || world !== sourceWorld) throw new Error("world changed");
   a.thought = clean;
   a.thoughtAt = Date.now();
   save();
@@ -778,14 +869,14 @@ function renderStats() {
   $("map-phase").textContent = world.clock.phase;
   const badge = $("live-badge");
   const live = awake > 0;
-  badge.classList.toggle("paused", !live);
+  badge.classList.toggle("paused", !live || (serviceMode && serviceLost));
   badge.classList.toggle("remote", serviceMode);
   badge.innerHTML = '<span class="dot"></span>' +
-    (!live ? "RECOVERING" : serviceMode ? "REMOTE" : hasKey() ? "LIVE" : "SELF-RUNNING");
+    (serviceMode ? (serviceLost ? "REMOTE PAUSED" : "REMOTE") : !live ? "RECOVERING" : hasKey() ? "LIVE" : "SELF-RUNNING");
   const call = activeCall();
-  $("live-note").textContent = !live
-    ? "sleeping minds recover and wake on their own"
-    : serviceMode ? "kept by " + serviceHost()
+  $("live-note").textContent = serviceMode
+    ? (serviceLost ? "last saved snapshot · connection lost" : "kept by " + serviceHost() + " · read-only")
+    : !live ? "sleeping minds recover and wake on their own"
     : call ? (call.model || "model") : "the engine writes it";
 }
 function renderProject() {
@@ -1352,6 +1443,7 @@ function speakerBrief(a) {
  * @returns {Promise<boolean>} whether anything was kept
  */
 async function retellScene(e) {
+  const sourceWorld = world;
   const call = activeCall();
   if (!call) return false;
   const speakers = [];
@@ -1383,6 +1475,7 @@ async function retellScene(e) {
   } catch (err) {
     return false; // no key, no answer, rate-limited: the engine's lines stand
   }
+  if (serviceMode || world !== sourceWorld) return false;
   const lines = parseSceneLines(raw, speakers);
   if (lines.length < 2) return false;
   retold[e.id] = {
@@ -1417,7 +1510,7 @@ function parseSceneLines(raw, speakers) {
   }
   const out = [];
   for (const line of String(raw || "").split(/\r?\n/)) {
-    const trimmed = stripScaffolding(line).trim();
+    const trimmed = stripScaffolding(line)?.trim();
     if (!trimmed) continue;
     const match = trimmed.match(/^([^:]{1,24}):\s*(.+)$/);
     if (!match) continue;
@@ -1438,7 +1531,7 @@ function parseSceneLines(raw, speakers) {
  * the keeper's switch to make.
  */
 async function retellNewestScene() {
-  if (sceneRetelling || replay || !settings.retell || !hasKey()) return false;
+  if (serviceMode || sceneRetelling || replay || !settings.retell || !hasKey()) return false;
   const newest = world.events.find(e =>
     e.scene && e.scene.length && !e.authored && (e.significance || 0) >= RETELL_FLOOR
     && e.tick >= world.clock.tick - 2 && !retold[e.id]);
@@ -1495,6 +1588,7 @@ function showTrialReward(title, xp, influence, bonus) {
 
 /** Report a successful real-world act and pay each daily reward exactly once. */
 function trackTrial(action) {
+  if (serviceMode) return false;
   trials = normalizeTrials(trials, world);
   const result = recordTrialAction(trials, world, action);
   if (!result.completed.length) return false;
@@ -1551,6 +1645,7 @@ function renderTrials() {
 
 /** The one-tap path into the current objective, always through a real system. */
 function runActiveTrial() {
+  if (!requireLocalWorld()) return;
   trials = normalizeTrials(trials, world);
   const active = trialSummary(world, trials).active;
   if (!active) {
@@ -1722,6 +1817,7 @@ function wantPanelHtml() {
 
 /** The chat reward, shared by the World screen and the conversation view. */
 function chatInfluenceHint() {
+  if (serviceMode) return "Hosted worlds are read-only; play a local copy to talk and earn influence.";
   const charter = world.charter;
   const cfg = world.config.charter;
   const reward = Math.max(0, Number(cfg.influencePerChat) || 0);
@@ -1846,6 +1942,7 @@ function renderMindActions(a) {
       'Mutual resentment ' + divine.apparitionResentment + ' · no law or precedent is written.'));
   }
   $("mind-action-list").innerHTML = rows.join("");
+  renderServiceControls();
 }
 
 /** Open a character as a playable choice rather than sending the keeper to a page. */
@@ -1883,6 +1980,7 @@ function closeMindActions(restoreFocus = true) {
  * @param {{regionId?: string|null, agentId?: string|null, dilemmaId?: string|null, work?: boolean}|null} target
  */
 function tryIntervene(kind, target) {
+  if (!requireLocalWorld()) return false;
   const result = performIntervention(world, kind, target);
   if (!result.ok || !result.intervention) {
     toast(result.reason || "You cannot do that.");
@@ -2045,6 +2143,7 @@ function renderCamp() {
 
 /** Found the next run after a collapse, carrying the legacy forward. */
 function foundNextCamp() {
+  if (!requireLocalWorld()) return;
   const boons = world.settlement?.legacy?.boons || [];
   world = freshWorld();
   trials = null;
@@ -2365,6 +2464,7 @@ function renderRecord() {
   }
   if (ui.record === "charter") {
     renderCharter(pane);
+    renderServiceControls();
     return;
   }
   // feed
@@ -4091,7 +4191,9 @@ function openSheet(id) {
   const fresh = a.thought && (thoughtIsEpoch
     ? Date.now() - a.thoughtAt < THOUGHT_TTL_MS
     : tickNow() - a.thoughtAt < world.config.cognition.planIntervalTicks * 3);
-  if (!hasKey()) {
+  if (serviceMode) {
+    thoughtEl.textContent = a.thought || "No recorded thought in this hosted snapshot.";
+  } else if (!hasKey()) {
     thoughtEl.innerHTML = '<span class="note">No model attached, so there is no inner monologue to read — ' +
       "but the record will tell you what " + esc(a.name) + " has actually been doing. Add a key in Admin " +
       "to hear the voice.</span>";
@@ -4109,6 +4211,7 @@ function openSheet(id) {
   }
   $("sheet-backdrop").classList.remove("hidden");
   $("mind-sheet").classList.remove("hidden");
+  renderServiceControls();
 }
 function closeSheet() {
   closeRadial();
@@ -4176,6 +4279,7 @@ function agentCard(a) {
     "</div>";
   div.querySelector("input").addEventListener("change", ev => {
     ev.stopPropagation();
+    if (!requireLocalWorld()) { ev.target.checked = a.awake; return; }
     a.awake = ev.target.checked;
     if (a.awake) a.needs.energy = Math.max(a.needs.energy, 40);
     save(); renderAll();
@@ -4184,6 +4288,7 @@ function agentCard(a) {
   div.querySelector(".act-open").addEventListener("click", () => openSheet(a.id));
   div.querySelector(".act-intervene").addEventListener("click", () => openMindActions(a.id));
   div.querySelector(".act-rename").addEventListener("click", () => {
+    if (!requireLocalWorld()) return;
     const name = prompt("Rename " + a.name + ":", a.name);
     if (name && name.trim()) {
       a.name = name.trim().slice(0, 24);
@@ -4192,6 +4297,7 @@ function agentCard(a) {
     }
   });
   div.querySelector(".act-retire").addEventListener("click", () => {
+    if (!requireLocalWorld()) return;
     if (!confirm("Retire " + a.name + " from the world? This cannot be undone.")) return;
     a.retired = true;
     logEvent(world, { kind: "act", agentId: null, text: a.name + " retired from the world and walked beyond the map's edge.", significance: 0.5 });
@@ -4227,6 +4333,7 @@ function syncCreateGoals(randomGoal = false) {
   syncCreateGoalInput();
 }
 function openCreate() {
+  if (!requireLocalWorld()) return;
   syncCreateGoals();
   syncCreateHome();
   $("create-modal").classList.remove("hidden");
@@ -4247,6 +4354,7 @@ function randomizeCreate() {
   }
 }
 function doCreate() {
+  if (!requireLocalWorld()) return;
   const choice = $("new-goal").value;
   const result = createKeeperMind(world, {
     name: $("new-name").value,
@@ -4345,7 +4453,12 @@ function renderChatLog() {
     div.innerHTML = esc(h.content) + '<span class="mts">' + hhmm(h.ts) + "</span>";
     log.appendChild(div);
   });
-  if (!hasKey()) {
+  if (serviceMode) {
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "Hosted world is read-only. Play a local copy to send messages.";
+    log.appendChild(p);
+  } else if (!hasKey()) {
     const p = document.createElement("p");
     p.className = "note";
     p.textContent = "Add a BluesMinds API key in Admin to talk with " + (a ? a.name : "this mind") + ".";
@@ -4354,8 +4467,11 @@ function renderChatLog() {
   const influenceNote = $("chat-influence-note");
   if (influenceNote) influenceNote.textContent = chatInfluenceHint();
   log.scrollTop = log.scrollHeight;
+  renderServiceControls();
 }
 async function sendChat() {
+  if (!requireLocalWorld()) return;
+  const sourceWorld = world;
   const input = $("chat-input");
   const text = input.value.trim();
   const a = agentById(world, ui.chatId);
@@ -4374,6 +4490,7 @@ async function sendChat() {
   let influenceGained = 0;
   try {
     const reply = await mindReplies(a, hist, chatRoles[a.id]);
+    if (serviceMode || world !== sourceWorld) return;
     // The chat happened: let the keeper's words change the world and build reach.
     const report = applyChatInfluence(world, a, text, reply, chatRoles[a.id], settings.keeperName);
     influenceGained = report.influenceGained;
@@ -4381,6 +4498,7 @@ async function sendChat() {
     hist.push({ role: "assistant", content: reply, ts: Date.now() });
     if (hist.length > 100) hist.splice(0, hist.length - 100);
   } catch (err) {
+    if (serviceMode || world !== sourceWorld) return;
     const misfire = String(err && err.message) === "misfire";
     hist.push({ role: "assistant", content: misfire ? "(" + a.name + "'s thoughts scatter — say that again.)" : "(couldn't reach " + a.name + ": " + String(err.message || err).slice(0, 120) + ")", ts: Date.now() });
   }
@@ -4434,6 +4552,7 @@ function loadAdmin() {
     : "";
   renderSpeeds();
   renderAdminWorld();
+  renderServiceControls();
 }
 function syncProviderFields() {
   const p = providerById($("set-provider").value);
@@ -4549,8 +4668,11 @@ function downloadWorldBackup() {
 
 async function restoreWorldBackup(file) {
   const status = $("backup-status");
+  if (!requireLocalWorld()) return;
+  const sourceWorld = world;
   try {
     const payload = JSON.parse(await file.text());
+    if (serviceMode || world !== sourceWorld) return;
     let snapshot = payload;
     if (payload?.format !== undefined) {
       if (payload.format !== WORLD_BACKUP_FORMAT || payload.version !== WORLD_BACKUP_VERSION) {
@@ -4594,14 +4716,14 @@ async function restoreWorldBackup(file) {
 }
 
 function advance(ticks) {
-  if (serviceMode) { toast("The background world sets its own pace — it is not ours to fast-forward."); return; }
+  if (!requireLocalWorld()) return;
   stopReplay();
   advanceOffline(ticks);
   save(); mapFx.fxInit = false; renderAll();
   toast("The world ran " + ticks + " ticks ahead — " + describeClock(world.clock) + ".");
 }
 function resetWorld() {
-  if (serviceMode) { toast("This world is kept by the background service. Stop it and delete data/world.json to start over."); return; }
+  if (!requireLocalWorld()) return;
   if (!confirm("Reset the world? All minds, chats, and events return to the seed state.")) return;
   world = freshWorld();
   trials = null;
@@ -4639,6 +4761,7 @@ function switchTab(name) {
   if (name === "messages" && !ui.chatId) showPicker();
   if (name === "admin") loadAdmin();
   if (name === "record") renderRecord();
+  renderServiceControls();
 }
 function renderAdminWorld() {
   const el = $("admin-world");
@@ -4673,6 +4796,7 @@ function renderAll() {
   // for a screen nobody is looking at. Opening the tab re-renders on demand.
   if (document.querySelector("#screen-record.active")) renderRecord();
   if (ui.chatId && agentById(world, ui.chatId)) renderChatLog();
+  renderServiceControls();
 }
 
 /* ---------- first run ---------- */
@@ -4741,7 +4865,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // The keeper's own settings first: the world they watch may be kept at an
   // address only their save knows about.
   const { fresh, seen } = load();
-  const serviceWorld = await probeService();
+  const serviceWorld = localFork ? null : await probeService();
   initCanvas();
 
   // A brand-new world should not open as an empty map.
@@ -4775,6 +4899,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     } else {
       toast("Connected to the background world. It kept going while you were away.");
     }
+  } else if (serviceMode) {
+    // On restart the cached hosted snapshot still belongs to the host. Do
+    // not catch it up locally behind the user's back.
+    serviceLost = true;
   } else if (fresh) {
     const before = world.clock.day;
     runTicks(world, OPENING_TICKS);
@@ -4858,6 +4986,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     /* ---- charter: the keeper's rulings ---- */
     const enact = target?.closest(".enact-petition");
     if (enact) {
+      if (!requireLocalWorld()) return;
       const result = ruleOnPetition(world, /** @type {any} */ (enact).dataset.id, "enact");
       if (!result.ok) toast(result.reason || "You cannot enact that.");
       else trackTrial("ruling");
@@ -4869,6 +4998,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     const refuse = target?.closest(".refuse-petition");
     if (refuse) {
+      if (!requireLocalWorld()) return;
       const result = ruleOnPetition(world, /** @type {any} */ (refuse).dataset.id, "refuse");
       if (!result.ok) toast(result.reason || "You cannot rule on that.");
       else trackTrial("ruling");
@@ -4879,6 +5009,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     const settle = target?.closest(".resolve-dilemma");
     if (settle) {
+      if (!requireLocalWorld()) return;
       const el = /** @type {any} */ (settle);
       const result = resolveDilemma(world, el.dataset.id, el.dataset.choice);
       if (!result.ok) toast(result.reason || "You cannot settle that.");
@@ -4890,6 +5021,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     const whisper = target?.closest(".act-whisper");
     if (whisper) {
+      if (!requireLocalWorld()) return;
       const result = actOnWhisper(world, /** @type {any} */ (whisper).dataset.id);
       if (!result.ok) toast(result.reason || "You cannot act on that.");
       else trackTrial("ruling");
@@ -4954,6 +5086,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const target = /** @type {HTMLElement|null} */ (ev.target);
     const actBtn = target?.closest("[data-camp-act]");
     if (actBtn) {
+      if (!requireLocalWorld()) return;
       const kind = /** @type {any} */ (actBtn).dataset.campAct;
       const result = performSettlementAct(world, kind);
       if (result.ok) trackTrial("camp");
@@ -4963,6 +5096,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     const buildBtn = target?.closest("[data-build]");
     if (buildBtn) {
+      if (!requireLocalWorld()) return;
       const result = startConstruction(world, /** @type {any} */ (buildBtn).dataset.build);
       toast(result.ok ? "Work begins. Hands and days will do the rest." : (result.reason || "You cannot build that."));
       save(); renderAll();
@@ -4970,6 +5104,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     const assignBtn = target?.closest("[data-assign]");
     if (assignBtn) {
+      if (!requireLocalWorld()) return;
       const buildingId = /** @type {any} */ (assignBtn).dataset.assign;
       const select = document.querySelector('.camp-staff-select[data-for="' + buildingId + '"]');
       const agentId = select ? /** @type {HTMLSelectElement} */ (select).value : null;
@@ -4980,6 +5115,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     const unassignBtn = target?.closest("[data-unassign]");
     if (unassignBtn) {
+      if (!requireLocalWorld()) return;
       const el = /** @type {any} */ (unassignBtn);
       unassignCrew(world, el.dataset.unassign, el.dataset.agent);
       save(); renderAll();
@@ -5002,6 +5138,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("sheet-backdrop").addEventListener("click", closeSheet);
   $("sheet-close").addEventListener("click", closeSheet);
   $("sheet-toggle").addEventListener("click", () => {
+    if (!requireLocalWorld()) return;
     const a = agentById(world, ui.selectedId);
     if (a) {
       a.awake = !a.awake;
@@ -5047,6 +5184,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   $("set-provider").addEventListener("change", syncProviderFields);
   $("btn-service-check").addEventListener("click", () => { void checkServiceNow(); });
+  $("btn-local-copy").addEventListener("click", playLocalCopy);
+  $("btn-local-copy-admin").addEventListener("click", playLocalCopy);
   $("btn-export-world").addEventListener("click", downloadWorldBackup);
   $("btn-import-world").addEventListener("click", () => {
     if (serviceMode) {

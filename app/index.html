@@ -26,6 +26,10 @@
     <!-- WORLD -->
     <section id="screen-world" class="screen active">
       <p id="director-note" class="director-note"></p>
+      <div id="remote-notice" class="card hidden" role="status">
+        <p id="remote-notice-text" class="note"></p>
+        <button id="btn-local-copy" class="btn small">Play local copy</button>
+      </div>
 
       <div id="beat-banner" class="hidden" role="status" aria-live="polite"></div>
 
@@ -173,6 +177,7 @@
         </label>
         <div class="row">
           <button id="btn-service-check" class="btn small">Check now</button>
+          <button id="btn-local-copy-admin" class="btn small hidden">Play local copy</button>
         </div>
         <p id="service-status" class="note" aria-live="polite"></p>
       </div>

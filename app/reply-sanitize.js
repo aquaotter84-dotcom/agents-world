@@ -16,7 +16,7 @@
  */
 
 /* Sentence-level planning/meta patterns. */
-const META = /\bwe (need|must|should|will|shall|have to|are to)\b|provide (one|a) (short|vivid) sentence|example:|in third person|never break character|stay in character|narrat\w* (your|my) reasoning|\bas an ai\b|(never|no) mention.{0,30}\bai\b|(the )?user (says|might|wants)|this is a prompt|comply with policy|disallowed content|it'?s (safe|permissible)|\bwe are told to\b|you would never say aloud|\boptionally add\b|answer with exactly|\bin your own voice\b|reply with (only|these lines)/i;
+const META = /\bwe (?:need to|must|should|will|shall|have to|are to) (?:respond|reply|answer|write (?:a|the) (?:reply|response)|keep (?:it|the reply|the response) (?:short|concise|vivid)|stay in character)\b|provide (one|a) (short|vivid) sentence|example:|in third person|never break character|stay in character|narrat\w* (your|my) reasoning|\bas an ai\b|(never|no) mention.{0,30}\bai\b|(the )?user (says|might|wants)|this is a prompt|comply with policy|disallowed content|it'?s (safe|permissible)|\bwe are told to\b|you would never say aloud|\boptionally add\b|answer with exactly|\bin your own voice\b|reply with (only|these lines)/i;
 
 /* Scaffolding phrases the app itself puts into prompts. A reply carrying
  * two or more of them is the model echoing its instructions, not answering.
@@ -87,8 +87,24 @@ export function stripScaffolding(text) {
 export function cleanReply(text, agent, agents = []) {
   const t = stripScaffolding(text);
   if (t == null) return null;
-  const other = agents.find(m => m.id !== agent.id && new RegExp("\\b" + m.name + "\\b", "i").test(t));
-  const self = new RegExp("\\b" + agent.name + "\\b", "i").test(t);
-  if (other && !self) return null;
+  // Merely mentioning another mind is not impersonation. Only reject an
+  // explicit speaker label or an unambiguous first-person identity claim.
+  // Compare literal strings: keeper-created names may contain punctuation,
+  // regex metacharacters, or non-Latin letters.
+  const normalized = t.trim().toLowerCase();
+  const ownName = String(agent.name || "").trim().toLowerCase();
+  const names = agents
+    .filter(m => m.id !== agent.id)
+    .map(m => String(m.name || "").trim().toLowerCase())
+    .filter(name => name && name !== ownName);
+  for (const name of names) {
+    if (normalized.startsWith(name + ":")) return null;
+    for (const prefix of ["i am ", "i'm ", "i’m ", "my name is "]) {
+      const claim = prefix + name;
+      if (normalized === claim || [".", "!", "?", ",", ";"].some(mark => normalized.startsWith(claim + mark))) {
+        return null;
+      }
+    }
+  }
   return t;
 }

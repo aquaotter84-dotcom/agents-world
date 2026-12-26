@@ -46,7 +46,7 @@ function stubCtx() {
  * its own module registry, because the app keeps its state in module scope.
  */
 /**
- * @param {{ savedState?: any, serviceJson?: string | null | (() => string | null), modelReply?: string | ((url: string, body: any) => string) | null }} [opts]
+ * @param {{ savedState?: any, serviceJson?: string | null | (() => string | null | Promise<string|null>), modelReply?: string | ((url: string, body: any) => string) | null }} [opts]
  */
 async function bootApp({ savedState = null, serviceJson = null, modelReply = null } = {}) {
   const dom = new JSDOM(html, { url: "http://localhost/" });
@@ -990,6 +990,143 @@ test("with no address set the app looks at its own origin, and says so when noth
     await new Promise(r => setImmediate(r));
     assert.match(text(doc, "service-status"), /keeping its own world/);
     assert.match(text(doc, "live-badge"), /SELF-RUNNING/, "and the world keeps running here");
+  } finally { app.restore(); }
+});
+
+test("hosted worlds protect the authoritative snapshot from creator and keeper actions", async () => {
+  const { createWorld, serializeWorld, runTicks } = await import("../engine/index.js");
+  const hosted = createWorld({ seed: 818 });
+  let payload = serializeWorld(hosted);
+  const app = await bootApp({ serviceJson: () => payload });
+  try {
+    const doc = app.document;
+    const snapshot = () => JSON.parse(JSON.parse(app.window.localStorage.getItem("agentsworld.v2")).world);
+    const before = snapshot();
+    assert.equal(doc.getElementById("btn-create").disabled, true);
+    assert.match(text(doc, "remote-notice-text"), /read-only/);
+    // Even a programmatic click dispatched to the form cannot bypass the guard.
+    doc.getElementById("new-name").value = "Should not exist";
+    doc.getElementById("btn-do-create").dispatchEvent(new app.window.Event("click", { bubbles: true }));
+    assert.deepEqual(snapshot().agents, before.agents);
+    doc.getElementById("sheet-toggle").dispatchEvent(new app.window.Event("click", { bubbles: true }));
+    assert.deepEqual(snapshot().agents, before.agents);
+    runTicks(hosted, 2);
+    payload = serializeWorld(hosted);
+    doc.getElementById("btn-service-check").click();
+    await new Promise(r => setImmediate(r));
+    assert.equal(snapshot().clock.tick, hosted.clock.tick);
+    assert.ok(!snapshot().agents.some((/** @type {any} */ a) => a.name === "Should not exist"));
+  } finally { app.restore(); }
+});
+
+test("disconnect is a read-only pause; a deliberate local copy resumes and survives reconnect/relaunch", async () => {
+  const { createWorld, serializeWorld, runTicks } = await import("../engine/index.js");
+  const hosted = createWorld({ seed: 7 });
+  runTicks(hosted, 4);
+  /** @type {string|null} */
+  let payload = serializeWorld(hosted);
+  const app = await bootApp({ serviceJson: () => payload });
+  let state;
+  try {
+    const doc = app.document;
+    payload = null;
+    doc.getElementById("btn-service-check").click();
+    await new Promise(r => setImmediate(r));
+    assert.match(text(doc, "live-badge"), /REMOTE PAUSED/);
+    assert.match(text(doc, "service-status"), /Connection lost/);
+    state = JSON.parse(app.window.localStorage.getItem("agentsworld.v2"));
+    assert.equal(state.serviceMode, true);
+    assert.equal(JSON.parse(state.world).clock.tick, hosted.clock.tick);
+  } finally { app.restore(); }
+  // A cold restart while offline still watches the cached remote state.
+  const offline = await bootApp({ savedState: state, serviceJson: () => payload });
+  try {
+    const doc = offline.document;
+    assert.match(text(doc, "live-badge"), /REMOTE PAUSED/);
+    doc.getElementById("btn-local-copy").click();
+    assert.match(text(doc, "live-badge"), /SELF-RUNNING/);
+    assert.equal(doc.getElementById("btn-create").disabled, false);
+    assert.equal(doc.getElementById("btn-tick").disabled, false);
+    doc.getElementById("btn-tick").click();
+    await new Promise(r => setImmediate(r));
+    doc.getElementById("btn-create").click();
+    doc.getElementById("new-name").value = "Local mind";
+    doc.getElementById("btn-do-create").click();
+    state = JSON.parse(offline.window.localStorage.getItem("agentsworld.v2"));
+    assert.equal(state.serviceMode, false);
+    assert.equal(state.localFork, true);
+    assert.ok(JSON.parse(state.world).clock.tick > hosted.clock.tick);
+    assert.ok(JSON.parse(state.world).agents.some((/** @type {any} */ a) => a.name === "Local mind"));
+  } finally { offline.restore(); }
+  runTicks(hosted, 8);
+  payload = serializeWorld(hosted);
+  const reopened = await bootApp({ savedState: state, serviceJson: () => payload });
+  try {
+    const doc = reopened.document;
+    assert.match(text(doc, "live-badge"), /SELF-RUNNING/);
+    assert.equal(reopened.requested.includes("/api/world"), false, "must not overwrite a deliberate fork");
+    const stored = JSON.parse(reopened.window.localStorage.getItem("agentsworld.v2"));
+    assert.ok(JSON.parse(stored.world).agents.some((/** @type {any} */ a) => a.name === "Local mind"));
+    reopened.window.confirm = () => false;
+    doc.getElementById("btn-service-check").click();
+    await new Promise(r => setImmediate(r));
+    assert.match(text(doc, "live-badge"), /SELF-RUNNING/, "cancelling reconnection preserves local copy");
+    reopened.window.confirm = () => true;
+    doc.getElementById("btn-service-check").click();
+    await new Promise(r => setImmediate(r));
+    assert.match(text(doc, "live-badge"), /REMOTE/);
+    assert.equal(JSON.parse(reopened.window.localStorage.getItem("agentsworld.v2")).localFork, false);
+  } finally { reopened.restore(); }
+});
+
+test("a late hosted response cannot replace a local copy", async () => {
+  const { createWorld, serializeWorld, runTicks } = await import("../engine/index.js");
+  const hosted = createWorld({ seed: 91 });
+  /** @type {string|Promise<string>} */
+  let payload = serializeWorld(hosted);
+  const app = await bootApp({ serviceJson: () => payload });
+  try {
+    const doc = app.document;
+    /** @type {(value: string) => void} */
+    let release = () => {};
+    payload = new Promise(resolve => { release = resolve; });
+    doc.getElementById("btn-service-check").click();
+    doc.getElementById("btn-local-copy").click();
+    doc.getElementById("btn-tick").click();
+    await new Promise(r => setImmediate(r));
+    const localTick = JSON.parse(JSON.parse(app.window.localStorage.getItem("agentsworld.v2")).world).clock.tick;
+    runTicks(hosted, 12);
+    release(serializeWorld(hosted));
+    await new Promise(r => setImmediate(r));
+    const after = JSON.parse(app.window.localStorage.getItem("agentsworld.v2"));
+    assert.equal(after.localFork, true);
+    assert.equal(JSON.parse(after.world).clock.tick, localTick);
+    assert.match(text(doc, "live-badge"), /SELF-RUNNING/);
+  } finally { app.restore(); }
+});
+
+test("a custom name and a mention of another mind do not block a real chat", async () => {
+  const { createWorld, serializeWorld } = await import("../engine/index.js");
+  const world = createWorld({ seed: 149 });
+  world.agents[1].name = "[";
+  world.agents[2].name = "A.B";
+  const reply = "We should help A.B repair the wall.";
+  const app = await bootApp({
+    savedState: {
+      world: serializeWorld(world),
+      settings: { provider: "gemini", keys: { gemini: "test-key" } },
+      chats: {}, chatRoles: {}, ui: {}, lastSeenAt: Date.now()
+    },
+    modelReply: reply
+  });
+  try {
+    const doc = app.document;
+    doc.querySelector('.tab[data-tab="messages"]').click();
+    doc.querySelector("#chat-picker .agent-row").click();
+    doc.getElementById("chat-input").value = "Any plans?";
+    doc.getElementById("chat-send").click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(text(doc, "chat-log").includes(reply), "legitimate speech reaches the keeper");
   } finally { app.restore(); }
 });
 
