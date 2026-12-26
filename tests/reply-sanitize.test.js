@@ -57,8 +57,27 @@ test("quoted replies are still unwrapped", () => {
   assert.equal(cleanReply('"The wall remembers every stone."', FABLE, OTHERS), "The wall remembers every stone.");
 });
 
-test("cross-talk naming another mind without self is a misfire", () => {
-  assert.equal(cleanReply("Elio told me the market is restless tonight.", FABLE, OTHERS), null);
+test("mentioning another mind is normal in-character speech", () => {
+  const reply = "Elio told me the market is restless tonight.";
+  assert.equal(cleanReply(reply, FABLE, OTHERS), reply);
+  assert.equal(cleanReply("I am Elio's friend.", FABLE, OTHERS), "I am Elio's friend.");
+  assert.equal(cleanReply("We should help Elio repair the wall.", FABLE, OTHERS), "We should help Elio repair the wall.");
+});
+
+test("an explicit wrong-speaker label or identity claim is a misfire", () => {
+  assert.equal(cleanReply("Elio: The market is restless tonight.", FABLE, OTHERS), null);
+  assert.equal(cleanReply("I am Elio. The market is restless.", FABLE, OTHERS), null);
+  assert.equal(cleanReply("My name is Juno!", FABLE, OTHERS), null);
+});
+
+test("arbitrary custom names are literal and do not break every reply", () => {
+  const minds = [...OTHERS, { id: "odd", name: "[" }, { id: "dot", name: "A.B" }, { id: "unicode", name: "星" }];
+  assert.equal(cleanReply("The night is kind.", FABLE, minds), "The night is kind.");
+  assert.equal(cleanReply("[ helped me today.", FABLE, minds), "[ helped me today.");
+  assert.equal(cleanReply("[: I saw the storm.", FABLE, minds), null);
+  assert.equal(cleanReply("I am A.B.", FABLE, minds), null);
+  assert.equal(cleanReply("星: Hello.", FABLE, minds), null);
+  assert.equal(cleanReply("The night is kind.", {id:"odd",name:"["}, minds), "The night is kind.");
 });
 
 test("empty and blank replies are misfires", () => {

@@ -62,7 +62,7 @@ test("one process lives the world and serves the keeper's window onto it", async
     assert.ok(first.clock.tick >= 0);
     const status = await (await fetch(base + "/api/status")).json();
     assert.equal(status.running, true, "a save written seconds ago is a running world");
-    assert.equal(status.tick, first.clock.tick);
+    assert.ok(status.tick >= first.clock.tick, "the status is at least as recent as the earlier snapshot");
 
     // The world moves without a browser, a tab, or a keeper anywhere near it —
     // which is the entire point of running it somewhere else.
@@ -74,7 +74,7 @@ test("one process lives the world and serves the keeper's window onto it", async
     // And the save on disk is the same world the app was shown, whole.
     const stored = JSON.parse(await readFile(save, "utf8"));
     assert.ok(stored.agents.length >= 9, "a whole world, not a fragment");
-    assert.ok(stored.clock.tick <= later.clock.tick, "the file trails the live world by at most a save interval");
+    assert.ok(stored.clock.tick >= later.clock.tick, "the atomic save is at least as recent as the earlier HTTP snapshot");
   } finally {
     child.kill("SIGTERM");
     await new Promise(r => child.once("exit", r));

@@ -149,6 +149,16 @@ box in a datacentre, and the header says `REMOTE` with the host it is watching.
 A save file written in the last ten minutes counts as a running world; a stale
 one counts as a world that stopped.
 
+The hosted service exposes a **read-only** snapshot. The app lets you inspect
+its minds, events and records, but does not pretend that local keeper actions
+are written back to the host. If the connection drops, it displays the last
+snapshot as paused and keeps trying to reconnect. Choose **Play local copy**
+on the World screen or in Admin to branch from that snapshot: the device
+owns the copy and can create minds and take keeper actions without modifying
+the hosted world. The choice persists across restarts; reconnecting explicitly
+through **Check now** asks before replacing your local copy. Download a
+backup before switching if you want to keep the branch.
+
 ### The always-on world: where to keep it, and what it costs
 
 Nothing in the repository names a host. All of these run the same image and the
